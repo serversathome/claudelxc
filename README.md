@@ -26,8 +26,8 @@ Prefer plain one-by-one questions? Add `--plain`:
 ## What you get
 
 - **Claude Code** (native install) in auto mode — actions are auto-approved through a safety
-  classifier, with a deny floor that always blocks reading secrets (`.env`, `*.pem`, keys) and
-  catastrophic commands.
+  classifier, with a deny floor that always blocks reading secrets (`.env`, SSH keys, stored
+  logins) and catastrophic commands.
 - **CloudCLI UI** on `:3001` — chat, file explorer/editor, git panel, and a built-in terminal,
   driving the same Claude Code under the hood.
 - **Dev toolchain** — Node.js (LTS), Python 3, Go, Rust, Docker + Compose, plus git, ripgrep,
@@ -42,7 +42,7 @@ Prefer plain one-by-one questions? Add `--plain`:
 ## It keeps itself updated
 
 Every box updates itself **nightly** — no action needed. It pulls the latest `claudelxc`,
-re-applies the setup, then refreshes the OS, Claude Code, the web UI, and any container
+re-applies the setup, then refreshes the OS, Claude Code, the web UI, the language toolchains, and any container
 images, and finishes with a health check. Your logins and everything under `/project` are
 preserved across updates.
 
@@ -54,7 +54,8 @@ claudelxc-doctor      # just the health check
 ```
 
 Update log: `/var/log/claudelxc-update.log`. To turn nightly updates off, delete
-`/etc/cron.d/claudelxc`.
+`/etc/cron.d/claudelxc`. Updates run at 4 AM in the box's timezone, which starts as
+America/New_York; change it with `timedatectl set-timezone <zone>` and it stays changed.
 
 ## Already have an older box?
 

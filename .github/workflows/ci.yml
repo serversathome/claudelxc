@@ -1,0 +1,30 @@
+name: CI
+
+# Every box runs whatever is on stable, as root, within a day. These checks are
+# the minimum a change must pass before it gets there.
+on:
+  pull_request:
+  push:
+    branches: [stable]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          for f in install.sh adopt.sh guest/converge.sh bin/claudelxc-update bin/claudelxc-doctor; do
+            bash -n "$f"
+          done
+      - name: ShellCheck
+        run: shellcheck -S warning install.sh adopt.sh guest/converge.sh bin/claudelxc-update bin/claudelxc-doctor
+      - name: Templates are valid JSON
+        run: |
+          python3 -m json.tool templates/settings.json >/dev/null
+          python3 -m json.tool templates/settings.retired.json >/dev/null
+      - name: Settings merge tests
+        run: python3 -m unittest discover -s tests -v

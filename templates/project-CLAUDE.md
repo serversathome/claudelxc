@@ -3,7 +3,7 @@
 ## Environment
 - **OS**: Ubuntu 26.04 LXC container on Proxmox
 - **Working directory**: /project
-- **Timezone**: America/New_York
+- **Timezone**: America/New_York by default (change it with `timedatectl set-timezone`)
 - **User**: root
 
 ## Available Tools
@@ -18,9 +18,11 @@
 Permission mode is "auto" (permissions.defaultMode in ~/.claude/settings.json).
 Actions are auto-approved but pass through a background safety classifier that
 still blocks catastrophic commands (rm -rf /, rm -rf ~). A deny floor in
-~/.claude/settings.json applies in every mode and blocks reading
-credentials/secrets (.env, *.pem, id_rsa, .credentials.json, ~/.claude.json,
-the CloudCLI auth DB) — do not try to work around it.
+~/.claude/settings.json applies in every mode. Anywhere on the box it blocks
+reading .env files, SSH private keys (id_rsa, id_ed25519) and stored logins
+(.credentials.json, ~/.claude.json, the CloudCLI auth DB), and blocks editing
+the keys and logins; inside the working directory it also blocks *.pem files
+and anything under a secrets/ folder. Do not try to work around it.
 
 ## Agent Teams
 Agent teams are enabled (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1; still

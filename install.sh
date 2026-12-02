@@ -782,7 +782,7 @@ create_container() {
 
   local cmd=(
     pct create "$CT_ID" "$TEMPLATE_PATH"
-    --hostname "$CT_HOSTNAME" --password "$CT_PASSWORD"
+    --hostname "$CT_HOSTNAME"
     --cores "$CT_CORES" --memory "$CT_RAM" --swap "$CT_SWAP"
     --rootfs "$CT_STORAGE:$CT_DISK" --net0 "$net_str" --nameserver "$CT_DNS"
     --ostype ubuntu --unprivileged 0 --features "nesting=1,keyctl=1"
@@ -800,6 +800,13 @@ create_container() {
 start_container() {
   info "Starting container $CT_ID..."
   pct start "$CT_ID"; sleep 3
+  # The root password goes in over stdin here, not as `pct create --password`,
+  # which would show it in the host's process list while the container is built.
+  if printf 'root:%s\n' "$CT_PASSWORD" | pct exec "$CT_ID" -- chpasswd; then
+    success "Root password set."
+  else
+    warn "Could not set the root password. Set it yourself with: pct exec $CT_ID -- passwd"
+  fi
   info "Waiting for network (DNS + outbound HTTPS to github.com)..."
   # Test what bootstrap actually needs — name resolution and an outbound TCP
   # connection — rather than ICMP, which some networks block and which proves
@@ -821,7 +828,8 @@ bootstrap_container() {
   pct exec "$CT_ID" -- git clone --depth 1 --branch "$BRANCH" "$REPO" "$CHECKOUT" \
     || error "Failed to clone $REPO ($BRANCH) into the container."
   pct exec "$CT_ID" -- mkdir -p /etc/claudelxc
-  pct exec "$CT_ID" -- bash -c "printf 'REPO=%s\nBRANCH=%s\nCHECKOUT=%s\n' '$REPO' '$BRANCH' '$CHECKOUT' > /etc/claudelxc/install.conf"
+  # Values go in as arguments, never spliced into the command string.
+  pct exec "$CT_ID" -- bash -c 'printf "REPO=%s\nBRANCH=%s\nCHECKOUT=%s\n" "$1" "$2" "$3" > /etc/claudelxc/install.conf' _ "$REPO" "$BRANCH" "$CHECKOUT"
 
   info "Running converge (this takes a few minutes)..."
   pct exec "$CT_ID" -- "$CHECKOUT/guest/converge.sh" \
@@ -849,7 +857,7 @@ Log in, then run `claude` (the shell auto-cd's to `/project`).
   latest deploy logic, re-applies it, refreshes packages, runs a health check.
 - `claudelxc-update` — force a full update pass now. Log: `/var/log/claudelxc-update.log`
 - `claudelxc-doctor` — run the health check on its own
-- Auto-runs daily at 4 AM ET. (Delete `/etc/cron.d/claudelxc` to disable.)
+- Auto-runs daily at 4 AM, container time. (Delete `/etc/cron.d/claudelxc` to disable.)
 
 ## Service & config
 - `systemctl status cloudcli` — the Web UI service (`journalctl -u cloudcli` for logs)
