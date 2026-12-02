@@ -680,7 +680,7 @@ edit_field() {
 
 # ask_config — the same settings as plain questions, one at a time.
 ask_config() {
-  local pair i def pick name type free total
+  local pair i def pick name type free total bad
   echo -e "${BOLD}Container Configuration${NC}"
   echo "─────────────────────────────────────────────────"
   read -rp "Container ID [$NEXT_ID]: " CT_ID
@@ -749,6 +749,10 @@ ask_config() {
   if [[ -n "${CT_SSH_KEY:-}" && ! -f "$CT_SSH_KEY" ]]; then
     error "SSH public key file not found: $CT_SSH_KEY (leave blank to skip)"
   fi
+
+  # The same checks the full-screen form runs (ID range, hostname, cores, DNS, ...).
+  bad=$(problems)
+  [[ -z "$bad" ]] || error "${bad//$'\n'/$'\n'        }"
 
   print_config
   read -rp "Proceed? (y/N): " confirm

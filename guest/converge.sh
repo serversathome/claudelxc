@@ -260,15 +260,20 @@ fi
 
 # ── webapp-testing skill (MANAGED — refreshed every converge) ───────────────
 log "Installing/refreshing webapp-testing skill"
-if git clone --depth 1 --filter=blob:none --sparse https://github.com/anthropics/skills.git /tmp/anthropic-skills 2>/dev/null; then
-  ( cd /tmp/anthropic-skills && git sparse-checkout set skills/webapp-testing >/dev/null 2>&1 )
+# A fresh temp dir each run (a leftover from an interrupted run must not block
+# the clone), and the installed copy is only replaced once the new one is
+# really there — a failed fetch never deletes a working skill.
+SKILLS_TMP="$(mktemp -d)"
+if git clone --depth 1 --filter=blob:none --sparse https://github.com/anthropics/skills.git "$SKILLS_TMP/skills" 2>/dev/null \
+   && git -C "$SKILLS_TMP/skills" sparse-checkout set skills/webapp-testing >/dev/null 2>&1 \
+   && [ -f "$SKILLS_TMP/skills/skills/webapp-testing/SKILL.md" ]; then
   mkdir -p /root/.claude/skills
   rm -rf /root/.claude/skills/webapp-testing
-  cp -r /tmp/anthropic-skills/skills/webapp-testing /root/.claude/skills/webapp-testing
-  rm -rf /tmp/anthropic-skills
+  cp -r "$SKILLS_TMP/skills/skills/webapp-testing" /root/.claude/skills/webapp-testing
 else
   warn "could not fetch webapp-testing skill (offline?); leaving existing copy"
 fi
+rm -rf "$SKILLS_TMP"
 
 # ── Playwright (Python for the skill; Node global for CloudCLI Browser) ─────
 # Playwright supports Ubuntu 26.04 natively since 1.61 (microsoft/playwright#40117
