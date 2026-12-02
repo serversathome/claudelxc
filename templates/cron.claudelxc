@@ -6,7 +6,7 @@
 # happened).
 #
 # The five time fields are: minute hour day-of-month month day-of-week.
-# Default below = every day at 04:00. Edit the line to change the schedule, or
+# Default below = every day at 04:00, in the container's timezone. Edit the line to change the schedule, or
 # delete this file to turn auto-update off entirely.
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin

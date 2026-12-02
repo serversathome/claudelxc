@@ -3,7 +3,7 @@
 ## Environment
 - **OS**: Ubuntu 26.04 LXC container on Proxmox
 - **Working directory**: /project
-- **Timezone**: America/New_York
+- **Timezone**: America/New_York by default (change it with `timedatectl set-timezone`)
 - **User**: root
 
 ## Available Tools
@@ -18,9 +18,11 @@
 Permission mode is "auto" (permissions.defaultMode in ~/.claude/settings.json).
 Actions are auto-approved but pass through a background safety classifier that
 still blocks catastrophic commands (rm -rf /, rm -rf ~). A deny floor in
-~/.claude/settings.json applies in every mode and blocks reading
-credentials/secrets (.env, *.pem, id_rsa, .credentials.json, ~/.claude.json,
-the CloudCLI auth DB) — do not try to work around it.
+~/.claude/settings.json applies in every mode. Anywhere on the box it blocks
+reading .env files, SSH private keys (id_rsa, id_ed25519) and stored logins
+(.credentials.json, ~/.claude.json, the CloudCLI auth DB), and blocks editing
+the keys and logins; inside the working directory it also blocks *.pem files
+and anything under a secrets/ folder. Do not try to work around it.
 
 ## Agent Teams
 Agent teams are enabled (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1; still
@@ -72,7 +74,7 @@ template declares the same set so nightly converges re-enable them. Run
 the nightly merge — it only forces the managed keys.
 - **frontend-design**: Production-grade UI with distinctive aesthetics (auto-activates on frontend tasks)
 - **code-review**: Multi-agent PR review with confidence scoring
-- **commit-commands**: Git commit, push, and PR workflows (/commit, /push, /pr)
+- **commit-commands**: Git commit, push, and PR workflows (/commit, /commit-push-pr, /clean_gone)
 - **security-guidance**: Security warnings on edits, plus a diff/commit reviewer
 - **claude-security**: On-demand deep vulnerability scan of your own code, with
   every finding challenged by a verification panel before it's reported
@@ -83,10 +85,11 @@ the nightly merge — it only forces the managed keys.
 - **elements-of-style**: Strunk's writing rules, applied to docs, commit messages,
   and any prose a human will read
 - **superpowers**: Development workflow framework — brainstorm → plan → implement with TDD
-  - /superpowers:brainstorm — Refine ideas before coding
-  - /superpowers:write-plan — Create implementation plans
-  - /superpowers:execute-plan — Execute plans in batches via subagents
-  - Auto-activating skills: test-driven-development, systematic-debugging, verification-before-completion
+  - Skills activate on their own: brainstorming (refine ideas before coding),
+    writing-plans, executing-plans, test-driven-development,
+    systematic-debugging, verification-before-completion
+  - To call one by name, ask for e.g. `superpowers:brainstorming` (the old
+    /superpowers:brainstorm-style slash commands were removed upstream)
 - **Language servers (LSP)**: `typescript-lsp`, `pyright-lsp`, `gopls-lsp`,
   `rust-analyzer-lsp`, `clangd-lsp` — go-to-definition, find-references, and
   real-time diagnostics for every toolchain on this box. The plugins are metadata

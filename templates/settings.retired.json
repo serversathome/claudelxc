@@ -11,7 +11,13 @@
       "Bash(dd:*)",
       "Bash(mkfs:*)",
       "Bash(rm -rf /:*)",
-      "Bash(rm -rf ~:*)"
+      "Bash(rm -rf ~:*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.credentials.json)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(**/id_rsa)",
+      "Read(**/id_ed25519)"
     ]
   }
 }

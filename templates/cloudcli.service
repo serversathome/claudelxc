@@ -17,7 +17,11 @@ Environment=HOST=0.0.0.0
 Environment=SERVER_PORT=3001
 Environment=CLAUDE_CLI_PATH=/usr/local/bin/claude
 Environment=DATABASE_PATH=/root/.cloudcli/auth.db
-Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin
+# Go and Rust live outside the default PATH and are otherwise only added by
+# root's interactive .bashrc, which a systemd service never reads. Without them
+# Claude started from the web UI can't run go/cargo, and gopls/rust-analyzer
+# can't find their toolchains.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.cargo/bin:/usr/local/go/bin
 WorkingDirectory=/project
 ExecStart=@CCUI_BIN@ start
 Restart=on-failure

@@ -26,23 +26,38 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMPLATES="$REPO_DIR/templates"
 BINDIR="$REPO_DIR/bin"
 NPM_QUIET=(--no-fund --no-audit --loglevel=error)
+NPM_ALLOW_SCRIPTS="@cloudcli-ai/cloudcli,bcrypt,better-sqlite3,node-pty"
 
 log()  { echo ">>> $*"; }
+# Every apt call goes through here. Unattended runs must never stop at a
+# question: wait up to 5 minutes for another apt/dpkg to finish instead of
+# failing on its lock, and on a package upgrade keep any config file that was
+# changed on this box (dpkg would otherwise ask, and fail with no terminal).
+apt_get() {
+  apt-get -o DPkg::Lock::Timeout=300 \
+          -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
 warn() { echo "    [WARN] $*"; }
 
 log "claudelxc converge starting (repo: $REPO_DIR)"
 
 # ── Timezone ────────────────────────────────────────────────────────────────
-log "Timezone -> America/New_York"
-ln -sf /usr/share/zoneinfo/America/New_York /etc/localtime
-echo "America/New_York" > /etc/timezone
-dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || true
+# Set once, at the first converge, then left alone: a box whose owner changes
+# the timezone (timedatectl set-timezone ...) keeps it across nightly runs.
+mkdir -p /etc/claudelxc
+if [ ! -f /etc/claudelxc/timezone-set ]; then
+  log "Timezone -> America/New_York (first run only)"
+  ln -sf /usr/share/zoneinfo/America/New_York /etc/localtime
+  echo "America/New_York" > /etc/timezone
+  dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || true
+  touch /etc/claudelxc/timezone-set
+fi
 
 # ── Locale ──────────────────────────────────────────────────────────────────
 if ! locale -a 2>/dev/null | grep -qi 'en_US.utf8'; then
   log "Generating en_US.UTF-8 locale"
-  apt-get update -qq
-  apt-get install -y -qq locales
+  apt_get update -qq
+  apt_get install -y -qq locales
   sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen
   locale-gen en_US.UTF-8 >/dev/null 2>&1
   update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
@@ -52,22 +67,22 @@ fi
 # apt upgrade runs on every converge (install AND nightly), so a box is fully
 # patched from first boot. apt-get install is a no-op for packages already there.
 log "Upgrading OS packages (apt update + upgrade)"
-apt-get update -qq
-apt-get upgrade -y -qq || warn "apt upgrade reported errors"
+apt_get update -qq
+apt_get upgrade -y -qq || warn "apt upgrade reported errors"
 log "Ensuring base packages"
-apt-get install -y -qq \
+apt_get install -y -qq \
   git curl wget unzip zip \
-  ca-certificates gnupg lsb-release apt-transport-https software-properties-common \
+  ca-certificates gnupg lsb-release software-properties-common \
   bash-completion locales \
   htop nano vim tmux screen \
   jq yq tree \
-  net-tools iproute2 iputils-ping dnsutils \
+  net-tools iproute2 iputils-ping bind9-dnsutils \
   openssh-server \
   cron logrotate \
   build-essential make cmake pkg-config autoconf automake libtool \
   python3 python3-pip python3-venv python3-dev \
   libssl-dev libffi-dev libsqlite3-dev zlib1g-dev \
-  libreadline-dev libbz2-dev libncurses-dev liblzma-dev libxml2-dev libxslt-dev \
+  libreadline-dev libbz2-dev libncurses-dev liblzma-dev libxml2-dev libxslt1-dev \
   ripgrep fd-find fzf bat \
   rsync sqlite3 \
   postgresql-client redis-tools \
@@ -84,37 +99,55 @@ NODE_MAJOR=${NODE_MAJOR:-0}
 if [ "$NODE_MAJOR" -lt 22 ]; then
   log "Installing Node.js (latest LTS via NodeSource; found major '${NODE_MAJOR}')"
   curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
-    && apt-get install -y -qq nodejs \
+    && apt_get install -y -qq nodejs \
     || warn "Node.js install failed"
   npm install -g "${NPM_QUIET[@]}" npm@latest || warn "npm self-update failed"
 fi
 if command -v node >/dev/null 2>&1; then
   echo "    Node.js $(node --version 2>/dev/null) / npm $(npm --version 2>/dev/null)"
-  # npm 12+ blocks dependencies' install scripts behind an allowlist, which
-  # breaks native modules (CloudCLI's better-sqlite3/node-pty/bcrypt never
-  # compile → the service crash-loops with "Could not locate the bindings
-  # file" and nothing binds :3001). Restore pre-12 behavior so global installs
-  # build their native addons. Persisted in /root/.npmrc, so it also covers the
-  # updater's future cloudcli@latest upgrades and CloudCLI's in-app plugin builds.
-  npm config set dangerously-allow-all-scripts true 2>/dev/null || true
-  # Global dev tools — install only if absent (updater keeps them current).
+  # npm 12+ blocks dependencies' install scripts unless the package is on an
+  # allowlist, which breaks native modules (CloudCLI's better-sqlite3/node-pty/
+  # bcrypt never compile → the service crash-loops with "Could not locate the
+  # bindings file" and nothing binds :3001). Allow exactly the four packages
+  # npm reports as blocked when installing CloudCLI, rather than every script
+  # of every package (the dangerously-allow-all-scripts switch older releases
+  # set, removed here). Persisted in /root/.npmrc, so it also covers the
+  # updater's cloudcli@latest upgrades. If a CloudCLI release adds a native
+  # dependency, npm names it in a "scripts blocked" warning: add it here.
+  npm config delete dangerously-allow-all-scripts 2>/dev/null || true
+  npm config set "allow-scripts=$NPM_ALLOW_SCRIPTS" --location=user 2>/dev/null || true
+  # Global dev tools — install only if absent (claudelxc-update keeps them current).
   command -v prettier >/dev/null 2>&1 || \
     npm install -g "${NPM_QUIET[@]}" typescript ts-node eslint prettier || warn "global npm tools failed"
 fi
 
 # ── Go (latest) ─────────────────────────────────────────────────────────────
-if [ ! -x /usr/local/go/bin/go ]; then
-  log "Installing Go (latest)"
-  GO_VERSION=$(curl -fsSL "https://go.dev/VERSION?m=text" | head -1)
+# Installed when missing and replaced when go.dev has a newer release, so the
+# nightly run keeps it current. The tarball is only unpacked once its SHA-256
+# matches the one go.dev publishes; on any failure the existing Go stays.
+GO_HAVE=$(/usr/local/go/bin/go version 2>/dev/null | awk '{print $3}')
+GO_VERSION=$(curl -fsSL "https://go.dev/VERSION?m=text" 2>/dev/null | head -n1)
+if [ -z "${GO_VERSION:-}" ]; then
+  [ -n "$GO_HAVE" ] || warn "Go install failed (could not reach go.dev)"
+elif [ "$GO_HAVE" != "$GO_VERSION" ]; then
+  log "Installing Go $GO_VERSION (found: ${GO_HAVE:-none})"
   # Go's tarballs are per-architecture; the host arch decides (amd64 or arm64).
-  GO_ARCH=$(dpkg --print-architecture 2>/dev/null || echo amd64)
-  if [ -n "${GO_VERSION:-}" ] && curl -fsSL "https://go.dev/dl/${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o /tmp/go.tar.gz; then
-    rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tar.gz && rm -f /tmp/go.tar.gz
+  GO_FILE="${GO_VERSION}.linux-$(dpkg --print-architecture 2>/dev/null || echo amd64).tar.gz"
+  GO_TMP="$(mktemp -d)"
+  GO_SHA=$(curl -fsSL "https://go.dev/dl/?mode=json" 2>/dev/null | python3 -c '
+import json, sys
+print(next((f["sha256"] for r in json.load(sys.stdin) for f in r["files"] if f["filename"] == sys.argv[1]), ""))
+' "$GO_FILE" 2>/dev/null)
+  if [ -n "$GO_SHA" ] \
+     && curl -fsSL "https://go.dev/dl/$GO_FILE" -o "$GO_TMP/go.tar.gz" \
+     && echo "$GO_SHA  $GO_TMP/go.tar.gz" | sha256sum -c --status -; then
+    rm -rf /usr/local/go && tar -C /usr/local -xzf "$GO_TMP/go.tar.gz"
     echo 'export PATH=$PATH:/usr/local/go/bin' > /etc/profile.d/go.sh
     echo "    Go $(/usr/local/go/bin/go version 2>/dev/null | awk '{print $3}')"
   else
-    warn "Go install failed"
+    warn "Go $GO_VERSION download or checksum failed; keeping ${GO_HAVE:-no Go}"
   fi
+  rm -rf "$GO_TMP"
 fi
 
 # ── Rust (via rustup) ───────────────────────────────────────────────────────
@@ -132,7 +165,7 @@ fi
 if command -v docker >/dev/null 2>&1; then
   systemctl enable docker >/dev/null 2>&1 || true
   systemctl is-active --quiet docker || systemctl start docker || true
-  dpkg -s docker-compose-plugin >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin 2>/dev/null || true
+  dpkg -s docker-compose-plugin >/dev/null 2>&1 || apt_get install -y -qq docker-compose-plugin 2>/dev/null || true
 fi
 
 # ── Claude Code (native installer) ──────────────────────────────────────────
@@ -248,7 +281,7 @@ command -v typescript-language-server >/dev/null 2>&1 || \
 command -v pyright-langserver >/dev/null 2>&1 || \
   npm install -g "${NPM_QUIET[@]}" pyright || warn "pyright install failed"
 command -v clangd >/dev/null 2>&1 || \
-  apt-get install -y -qq clangd || warn "clangd install failed"
+  apt_get install -y -qq clangd || warn "clangd install failed"
 if [ ! -x /usr/local/bin/gopls ] && [ -x /usr/local/go/bin/go ]; then
   GOBIN=/usr/local/bin /usr/local/go/bin/go install golang.org/x/tools/gopls@latest || warn "gopls install failed"
 fi
@@ -260,15 +293,20 @@ fi
 
 # ── webapp-testing skill (MANAGED — refreshed every converge) ───────────────
 log "Installing/refreshing webapp-testing skill"
-if git clone --depth 1 --filter=blob:none --sparse https://github.com/anthropics/skills.git /tmp/anthropic-skills 2>/dev/null; then
-  ( cd /tmp/anthropic-skills && git sparse-checkout set skills/webapp-testing >/dev/null 2>&1 )
+# A fresh temp dir each run (a leftover from an interrupted run must not block
+# the clone), and the installed copy is only replaced once the new one is
+# really there — a failed fetch never deletes a working skill.
+SKILLS_TMP="$(mktemp -d)"
+if git clone --depth 1 --filter=blob:none --sparse https://github.com/anthropics/skills.git "$SKILLS_TMP/skills" 2>/dev/null \
+   && git -C "$SKILLS_TMP/skills" sparse-checkout set skills/webapp-testing >/dev/null 2>&1 \
+   && [ -f "$SKILLS_TMP/skills/skills/webapp-testing/SKILL.md" ]; then
   mkdir -p /root/.claude/skills
   rm -rf /root/.claude/skills/webapp-testing
-  cp -r /tmp/anthropic-skills/skills/webapp-testing /root/.claude/skills/webapp-testing
-  rm -rf /tmp/anthropic-skills
+  cp -r "$SKILLS_TMP/skills/skills/webapp-testing" /root/.claude/skills/webapp-testing
 else
   warn "could not fetch webapp-testing skill (offline?); leaving existing copy"
 fi
+rm -rf "$SKILLS_TMP"
 
 # ── Playwright (Python for the skill; Node global for CloudCLI Browser) ─────
 # Playwright supports Ubuntu 26.04 natively since 1.61 (microsoft/playwright#40117
@@ -344,7 +382,6 @@ cat >> /root/.bashrc <<BASHRC
 $BEGIN
 export EDITOR=nano
 export LANG=en_US.UTF-8
-export TZ=America/New_York
 export PATH="\$HOME/.local/bin:\$HOME/.claude/bin:\$HOME/.cargo/bin:/usr/local/go/bin:\$PATH"
 alias ll="ls -lah --color=auto"
 alias cls="clear"
@@ -424,7 +461,7 @@ cat > /etc/logrotate.d/claudelxc <<'LOGROTATE'
 LOGROTATE
 
 # ── Tidy up apt ─────────────────────────────────────────────────────────────
-apt-get -y -qq autoremove || true
-apt-get -qq clean || true
+apt_get -y -qq autoremove || true
+apt_get -qq clean || true
 
 log "claudelxc converge complete"

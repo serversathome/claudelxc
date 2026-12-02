@@ -10,8 +10,9 @@
 #      (apt update + upgrade), so a self-update fully updates the box. This is
 #      what lets an improvement to the deployer reach a deployed box on its own.
 #   2. npm (latest), Claude Code, CloudCLI UI (latest).
-#   3. Container images (one-shot Watchtower).
-#   4. A health check (claudelxc-doctor).
+#   3. Toolchains: Rust, gopls, the global npm dev tools, Playwright + Chromium.
+#   4. Container images (one-shot Watchtower).
+#   5. A health check (claudelxc-doctor).
 #
 # Deliberately NOT 'set -e': one component failing must not abort the rest or
 # truncate the log. Modeled on homelabhero's hh-update.
@@ -20,6 +21,14 @@ export DEBIAN_FRONTEND=noninteractive
 
 CONF=/etc/claudelxc/install.conf
 LOG=/var/log/claudelxc-update.log
+
+# One run at a time: a manual run on top of the nightly one would have two
+# converges fighting over apt and npm.
+exec 9>/run/claudelxc-update.lock
+if ! flock -n 9; then
+  echo "claudelxc-update is already running (see $LOG)." >&2
+  exit 1
+fi
 # From cron: log only. Run by hand: log AND show progress, so a 10-minute run
 # doesn't look like a hang with no output.
 if [ -t 1 ]; then
@@ -41,7 +50,7 @@ REPO="$(conf_get "$CONF" REPO)";         REPO="${REPO:-https://github.com/server
 # The converge is the single source of truth for in-container config; re-running
 # it lays down the newest settings/units/skills/tooling (managed files) while
 # leaving user state (creds, CloudCLI login, /project files) untouched.
-echo ">>> [1/5] claudelxc self-update (branch: $BRANCH)..."
+echo ">>> [1/6] claudelxc self-update (branch: $BRANCH)..."
 if command -v git >/dev/null 2>&1; then
   if [ ! -d "$CHECKOUT/.git" ]; then
     echo "    checkout $CHECKOUT missing; cloning $REPO ($BRANCH)"
@@ -49,8 +58,10 @@ if command -v git >/dev/null 2>&1; then
     git clone --depth 1 --branch "$BRANCH" "$REPO" "$CHECKOUT" \
       || echo "    [WARN] clone failed (offline?); using whatever is on disk"
   else
+    # FETCH_HEAD, not origin/$BRANCH: the checkout is a single-branch shallow
+    # clone, so a BRANCH changed in install.conf has no origin/ ref to reset to.
     git -C "$CHECKOUT" fetch --depth 1 origin "$BRANCH" \
-      && git -C "$CHECKOUT" reset --hard "origin/${BRANCH}" \
+      && git -C "$CHECKOUT" reset --hard FETCH_HEAD \
       || echo "    [WARN] git pull failed (offline?); re-applying the on-disk checkout"
   fi
 else
@@ -64,16 +75,17 @@ else
   echo "    [WARN] $CHECKOUT/guest/converge.sh not found; skipping converge"
 fi
 
-echo ">>> [2/5] npm (latest)..."
+echo ">>> [2/6] npm (latest)..."
 npm install -g --no-fund --no-audit --loglevel=error npm@latest || echo "    [WARN] npm self-update failed"
 # The npm upgrade above may be what first crosses a box into npm 12+, whose new
 # allowlist blocks dependencies' install scripts — which stops CloudCLI's native
 # modules (better-sqlite3/node-pty/bcrypt) from compiling on the reinstall below,
-# leaving the service crash-looping with ":3001 down". Disable that gate NOW, in
-# the same run, so the reinstall builds cleanly. (Persisted to /root/.npmrc.)
-npm config set dangerously-allow-all-scripts true 2>/dev/null || true
+# leaving the service crash-looping with ":3001 down". Re-apply the allowlist
+# NOW, in the same run, so the reinstall builds cleanly. Same four packages as
+# converge. (Persisted to /root/.npmrc.)
+npm config set "allow-scripts=@cloudcli-ai/cloudcli,bcrypt,better-sqlite3,node-pty" --location=user 2>/dev/null || true
 
-echo ">>> [3/5] Claude Code + CloudCLI UI..."
+echo ">>> [3/6] Claude Code + CloudCLI UI..."
 # `claude update` is the documented manual update path for a native install
 # (DISABLE_AUTOUPDATER only stops the background check; it honors the
 # autoUpdatesChannel / minimumVersion settings). Fall back to re-running the
@@ -102,16 +114,43 @@ else
   echo "    [WARN] cloudcli.service not installed; skipping restart"
 fi
 
-echo ">>> [4/5] Docker images (one-shot Watchtower)..."
+echo ">>> [4/6] Toolchains (Rust, gopls, npm dev tools, Playwright)..."
+# converge installs these when missing (and keeps Go itself current); this is
+# what moves them forward afterwards. Each one is independent and best-effort.
+if [ -x /root/.cargo/bin/rustup ]; then
+  /root/.cargo/bin/rustup update >/dev/null 2>&1 || echo "    [WARN] rustup update failed"
+fi
+if [ -x /usr/local/go/bin/go ]; then
+  GOBIN=/usr/local/bin /usr/local/go/bin/go install golang.org/x/tools/gopls@latest \
+    || echo "    [WARN] gopls update failed"
+fi
+npm install -g --no-fund --no-audit --loglevel=error \
+  typescript@latest ts-node@latest eslint@latest prettier@latest \
+  typescript-language-server@latest pyright@latest playwright@latest \
+  || echo "    [WARN] npm dev tools update failed"
+python3 -m pip install --break-system-packages -q --upgrade playwright \
+  || echo "    [WARN] Python Playwright update failed"
+# A new Playwright wants its own Chromium build; both commands do nothing when
+# the right one is already in the cache.
+python3 -m playwright install chromium >/dev/null 2>&1 || echo "    [WARN] Chromium refresh (Python Playwright) failed"
+PW_NODE="$(npm prefix -g 2>/dev/null)/bin/playwright"
+if [ -x "$PW_NODE" ]; then
+  "$PW_NODE" install chromium >/dev/null 2>&1 || echo "    [WARN] Chromium refresh (Node Playwright) failed"
+fi
+
+echo ">>> [5/6] Docker images (one-shot Watchtower)..."
 if command -v docker >/dev/null 2>&1 && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+  # nickfedor/watchtower is the maintained fork. The original containrrr image
+  # was abandoned in 2023 and speaks a Docker API version that Docker 29+
+  # refuses ("client version 1.25 is too old"), so it updated nothing.
   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-    containrrr/watchtower --run-once --cleanup \
+    nickfedor/watchtower --run-once --cleanup \
     || echo "    [WARN] Watchtower one-shot run failed"
 else
   echo "    (no running containers; skipped)"
 fi
 
-echo ">>> [5/5] Health check..."
+echo ">>> [6/6] Health check..."
 if claudelxc-doctor; then
   echo ">>> claudelxc-update finished OK: $(date '+%Y-%m-%d %H:%M:%S %Z')"
 else

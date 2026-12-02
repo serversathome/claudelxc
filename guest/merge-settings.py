@@ -28,8 +28,9 @@ set of ITEMS to drop (e.g. "permissions": {"deny": ["Bash(old:*)"]}). Retired
 entries are stripped BEFORE the managed template is applied. Keys starting
 with "_" are ignored (comments).
 
-On any error the target file is left exactly as it was (exit non-zero), so a
-bad parse never wipes a working config.
+A target that is missing or empty is treated as {}. One that exists but is not
+valid JSON is moved aside to <target>.corrupt and rebuilt from the template.
+On any other error the target file is left exactly as it was (exit non-zero).
 """
 import json
 import os
@@ -87,10 +88,17 @@ def main():
 
     # Load the user's current settings; tolerate missing/empty/corrupt by
     # starting from {} (managed becomes the whole file, same as a fresh box).
+    # A file that exists but doesn't parse is kept as settings.json.corrupt
+    # first, so a typo never costs the user their whole config.
     try:
         current = load_object(target_path)
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
         current = {}
+    except ValueError:
+        current = {}
+        if os.path.getsize(target_path) > 0:
+            os.replace(target_path, target_path + ".corrupt")
+            sys.stderr.write("%s did not parse; kept as %s.corrupt\n" % (target_path, target_path))
 
     retire(current, retired)
     merged = merge(current, managed)

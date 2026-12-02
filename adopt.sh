@@ -54,7 +54,7 @@ fi
 if [ -d "$CHECKOUT/.git" ]; then
   say "Refreshing existing checkout at $CHECKOUT"
   git -C "$CHECKOUT" fetch --depth 1 origin "$BRANCH"
-  git -C "$CHECKOUT" reset --hard "origin/${BRANCH}"
+  git -C "$CHECKOUT" reset --hard FETCH_HEAD
 else
   say "Cloning $REPO ($BRANCH) -> $CHECKOUT"
   rm -rf "$CHECKOUT"
