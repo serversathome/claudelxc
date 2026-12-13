@@ -16,7 +16,7 @@ check "settings.json is valid JSON" "python3 -m json.tool /root/.claude/settings
 # expired login leaves one behind). A full claude.ai login is what Remote
 # Control needs and it expires (about a month); a long-lived token in
 # /etc/claudelxc/claude-token.env keeps the web UI working regardless.
-AUTH_LINE="$(cd /project 2>/dev/null; env -u CLAUDE_CODE_OAUTH_TOKEN claude auth status 2>/dev/null | python3 -c '
+AUTH_LINE="$(cd /project 2>/dev/null || cd /; env -u CLAUDE_CODE_OAUTH_TOKEN claude auth status 2>/dev/null | python3 -c '
 import json, sys, datetime
 try:
     d = json.load(sys.stdin)
