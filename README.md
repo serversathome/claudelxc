@@ -37,7 +37,7 @@ Prefer plain one-by-one questions? Add `--plain`:
   superpowers, language-server (LSP) plugins for TypeScript/Python/Go/Rust/C++
   (with their servers installed), and a Playwright-based webapp-testing skill.
 - **Agent teams** enabled out of the box; thinking and effort are left at the model's adaptive
-  defaults (`/effort` to change per session). Remote Control (`/rc`) works once you log in.
+  defaults (`/effort` to change per session). Remote Control is always on once you log in (see below).
 
 ## It keeps itself updated
 
@@ -79,6 +79,44 @@ missing), then it self-updates every night like a fresh deploy. What's preserved
   as `settings.json.pre-claudelxc`.
 
 Re-running is safe. Afterward, `claudelxc-doctor` should come back all-green.
+
+## Remote Control and staying logged in
+
+Every box keeps a **Remote Control** session open, named after the container's hostname, so
+you can pick it up from [claude.ai/code](https://claude.ai/code) or the Claude app on your
+phone. It starts at boot, restarts itself if it stops, and moves to the new Claude Code when
+the nightly update installs one. That restart ends the open session; start a new one from
+the app.
+
+Remote Control needs a **full claude.ai login**. Log in once, inside the box:
+
+```bash
+claude auth login     # opens a link: sign in on any device, paste the code back
+systemctl start claude-remote-control
+```
+
+A full login lasts about a month and then has to be done again; it cannot be renewed
+automatically. `claudelxc-doctor` (and the nightly update log) warns a week before it runs
+out, and `claude auth status` shows the exact date.
+
+**So the web UI never logs you out**, give it a long-lived token as well. Tokens from
+`claude setup-token` last a year but are inference-only, so Remote Control refuses them;
+kept in their own file, they never get in its way:
+
+```bash
+claude setup-token    # copy the token it prints
+install -m 600 /dev/null /etc/claudelxc/claude-token.env
+nano /etc/claudelxc/claude-token.env   # one line: CLAUDE_CODE_OAUTH_TOKEN=<the token>
+systemctl restart cloudcli
+```
+
+Only the web UI reads that file. Do **not** put the token in `settings.json` `env` or your
+shell profile: there it overrides the full login for every Claude process, Remote Control
+included (the doctor flags it).
+
+- **Watch the session's terminal:** `tmux -L claude-rc attach` (detach with Ctrl-b d)
+- **Status and logs:** `systemctl status claude-remote-control`, `journalctl -u claude-remote-control`
+- **Turn it off:** `systemctl disable --now claude-remote-control` (stays off across updates)
 
 ## Managing the box
 

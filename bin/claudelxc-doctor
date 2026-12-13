@@ -12,7 +12,48 @@ echo "$LOG_TAG $(date '+%Y-%m-%d %H:%M:%S %Z')"
 check "claude binary present"       "command -v claude"
 check "claude reports a version"    "claude --version"
 check "settings.json is valid JSON" "python3 -m json.tool /root/.claude/settings.json"
-note  "claude logged in (creds on disk; run 'claude' /login if WARN)" "test -s /root/.claude/.credentials.json"
+# Login: ask Claude Code itself. A credentials file on disk proves nothing (an
+# expired login leaves one behind). A full claude.ai login is what Remote
+# Control needs and it expires (about a month); a long-lived token in
+# /etc/claudelxc/claude-token.env keeps the web UI working regardless.
+AUTH_LINE="$(cd /project 2>/dev/null || cd /; env -u CLAUDE_CODE_OAUTH_TOKEN claude auth status 2>/dev/null | python3 -c '
+import json, sys, datetime
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("unknown"); sys.exit()
+m, exp = d.get("authMethod"), d.get("loginExpiresAt")
+if not d.get("loggedIn"):
+    print("none")
+elif m != "claude.ai":
+    print("token " + str(m))
+elif exp:
+    t = datetime.datetime.fromisoformat(exp.replace("Z", "+00:00"))
+    print("full %d %s" % ((t - datetime.datetime.now(datetime.timezone.utc)).days, t.strftime("%Y-%m-%d")))
+else:
+    print("full")
+' 2>/dev/null)"
+TOKEN_FILE=/etc/claudelxc/claude-token.env
+case "$AUTH_LINE" in
+  "full "*" "*)
+    set -- $AUTH_LINE
+    if [ "$2" -lt 7 ]; then echo "  WARN claude.ai login expires $3 (in $2 days): run 'claude auth login' to renew"
+    else echo "  OK   claude.ai login (expires $3, in $2 days)"; fi ;;
+  full) echo "  OK   claude.ai login" ;;
+  "token "*) echo "  WARN no claude.ai login, only a long-lived token: Remote Control is off ('claude auth login' to turn it on)" ;;
+  none)
+    if [ -s "$TOKEN_FILE" ]; then echo "  WARN no claude.ai login (web UI uses the token in $TOKEN_FILE; Remote Control is off until 'claude auth login')"
+    else echo "  WARN not logged in: run 'claude auth login'"; fi ;;
+  *) echo "  WARN could not read the Claude login state" ;;
+esac
+# A token set in settings.json "env" overrides every login, Remote Control's included.
+if grep -q CLAUDE_CODE_OAUTH_TOKEN /root/.claude/settings.json 2>/dev/null; then
+  echo "  WARN CLAUDE_CODE_OAUTH_TOKEN is set in settings.json: it overrides the claude.ai login and blocks Remote Control (move it to $TOKEN_FILE)"
+fi
+if systemctl is-enabled --quiet claude-remote-control 2>/dev/null; then
+  if systemctl is-active --quiet claude-remote-control; then echo "  OK   Remote Control running (session named $(hostname))"
+  else echo "  WARN Remote Control not running (needs a claude.ai login; see 'journalctl -u claude-remote-control')"; fi
+fi
 check "cloudcli service active"     "systemctl is-active --quiet cloudcli"
 check "UI listening on :3001"       "ss -ltn | grep -q ':3001'"
 check "docker daemon running"       "systemctl is-active --quiet docker"
