@@ -21,6 +21,10 @@ Environment=DATABASE_PATH=/root/.cloudcli/auth.db
 # root's interactive .bashrc, which a systemd service never reads. Without them
 # Claude started from the web UI can't run go/cargo, and gopls/rust-analyzer
 # can't find their toolchains.
+# Optional long-lived token for the web UI (see README, "Staying logged in"):
+# CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`, mode 600. With it the
+# web UI never logs out; the full login is then only needed for Remote Control.
+EnvironmentFile=-/etc/claudelxc/claude-token.env
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.cargo/bin:/usr/local/go/bin
 WorkingDirectory=/project
 ExecStart=@CCUI_BIN@ start

@@ -440,6 +440,33 @@ else
   systemctl is-active --quiet cloudcli || systemctl start cloudcli || warn "cloudcli failed to start"
 fi
 
+# ── Remote Control (MANAGED) ────────────────────────────────────────────────
+# Keeps a Remote Control session, named after the container's hostname, open in
+# the Claude app across reboots. Skipped by the unit itself until a full
+# `claude auth login` exists, so this is harmless on a box that has none.
+# Restarted only when the unit changes, because a restart ends open sessions.
+log "Applying claude-remote-control.service unit"
+RC_CHANGED=0
+RC_NEW=0
+[ -e /etc/systemd/system/claude-remote-control.service ] || RC_NEW=1
+if ! cmp -s "$TEMPLATES/claude-remote-control.service" /etc/systemd/system/claude-remote-control.service 2>/dev/null; then
+  install -m 0644 "$TEMPLATES/claude-remote-control.service" /etc/systemd/system/claude-remote-control.service
+  systemctl daemon-reload
+  RC_CHANGED=1
+fi
+# Enabled once, on first install: `systemctl disable claude-remote-control`
+# is the user's off switch and must survive every later converge.
+[ "$RC_NEW" = 1 ] && { systemctl enable claude-remote-control >/dev/null 2>&1 || true; }
+if systemctl is-enabled --quiet claude-remote-control 2>/dev/null; then
+  if [ "$RC_CHANGED" = 1 ] && systemctl is-active --quiet claude-remote-control; then
+    systemctl restart claude-remote-control || warn "claude-remote-control restart failed (check 'journalctl -u claude-remote-control')"
+  else
+    # Skipped by the unit's own check until a full claude.ai login exists.
+    systemctl is-active --quiet claude-remote-control || systemctl start claude-remote-control >/dev/null 2>&1 || true
+  fi
+fi
+mkdir -p /etc/claudelxc
+
 # ── Update tooling (MANAGED — copied from the repo each converge) ───────────
 log "Installing update tooling (claudelxc-update / claudelxc-doctor)"
 install -m 0755 "$BINDIR/claudelxc-update" /usr/local/bin/claudelxc-update

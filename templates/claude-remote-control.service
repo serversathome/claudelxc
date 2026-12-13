@@ -1,0 +1,30 @@
+[Unit]
+Description=Claude Code Remote Control, session named after this host (tmux -L claude-rc)
+After=network-online.target
+Wants=network-online.target
+# Give up after 10 failed starts in 30 min (e.g. another `claude remote-control`
+# already serves /project) instead of retrying forever; the nightly update retries.
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=forking
+User=root
+Environment=HOME=/root
+# Same PATH as cloudcli.service, so sessions started from the Claude app can run go/cargo too.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.cargo/bin:/usr/local/go/bin
+WorkingDirectory=/project
+# Remote Control needs a FULL claude.ai login (`claude auth login`). A long-lived
+# token from `claude setup-token` is inference-only and is refused, so until a
+# full login exists this unit is skipped (not failed, no restart loop). It does
+# NOT read /etc/claudelxc/claude-token.env: that token is for the web UI only.
+ExecCondition=/bin/sh -c '/root/.local/bin/claude auth status 2>/dev/null | grep -q "authMethod.: .claude.ai"'
+# A private tmux socket, so this never joins (or is killed with) another tmux
+# server on the box. Watch it with: tmux -L claude-rc attach   (detach: Ctrl-b d)
+ExecStart=/usr/bin/tmux -L claude-rc new-session -d -s claude-rc -x 200 -y 50 -c /project /root/.local/bin/claude remote-control --name %H
+ExecStop=/usr/bin/tmux -L claude-rc kill-server
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -86,6 +86,7 @@ npm install -g --no-fund --no-audit --loglevel=error npm@latest || echo "    [WA
 npm config set "allow-scripts=@cloudcli-ai/cloudcli,bcrypt,better-sqlite3,node-pty" --location=user 2>/dev/null || true
 
 echo ">>> [3/6] Claude Code + CloudCLI UI..."
+CLAUDE_BEFORE="$(readlink -f /root/.local/bin/claude 2>/dev/null)"
 # `claude update` is the documented manual update path for a native install
 # (DISABLE_AUTOUPDATER only stops the background check; it honors the
 # autoUpdatesChannel / minimumVersion settings). Fall back to re-running the
@@ -112,6 +113,15 @@ if systemctl list-unit-files cloudcli.service >/dev/null 2>&1 &&
   systemctl restart cloudcli || echo "    [WARN] cloudcli restart failed (see 'journalctl -u cloudcli')"
 else
   echo "    [WARN] cloudcli.service not installed; skipping restart"
+fi
+
+# Remote Control keeps running the Claude Code it started with, so move it to
+# the new one, but only when the version actually changed: a restart ends the
+# open Remote Control session (the Claude app shows it as ended; start a new one).
+if [ -n "$CLAUDE_BEFORE" ] && [ "$(readlink -f /root/.local/bin/claude 2>/dev/null)" != "$CLAUDE_BEFORE" ] &&
+   systemctl is-active --quiet claude-remote-control 2>/dev/null; then
+  echo "    restarting Remote Control on the new Claude Code"
+  systemctl restart claude-remote-control || echo "    [WARN] claude-remote-control restart failed (see 'journalctl -u claude-remote-control')"
 fi
 
 echo ">>> [4/6] Toolchains (Rust, gopls, npm dev tools, Playwright)..."
