@@ -110,9 +110,12 @@ nano /etc/claudelxc/claude-token.env   # one line: CLAUDE_CODE_OAUTH_TOKEN=<the 
 systemctl restart cloudcli
 ```
 
-Only the web UI reads that file. Do **not** put the token in `settings.json` `env` or your
-shell profile: there it overrides the full login for every Claude process, Remote Control
-included (the doctor flags it).
+Only the web UI reads that file. Your own apps that call `claude -p` can use the same token
+by reading the file into their environment: `EnvironmentFile=-/etc/claudelxc/claude-token.env`
+in a systemd unit, `env_file: /etc/claudelxc/claude-token.env` in a compose file (with
+`/root/.local` mounted for the binary). Do **not** put the token in `settings.json` `env` or
+your shell profile: there it overrides the full login for every Claude process, Remote
+Control included (the doctor flags it).
 
 - **Watch the session's terminal:** `tmux -L claude-rc attach` (detach with Ctrl-b d)
 - **Status and logs:** `systemctl status claude-remote-control`, `journalctl -u claude-remote-control`
